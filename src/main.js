@@ -177,7 +177,9 @@ let coverFileName = null;
     setProgress(12, 'Video wird vorbereitet …',
       'Dein Video wird für die Umwandlung eingelesen.');
 
-    await engine.writeFile(inputName, await fetchFile(selectedVideo));
+    // WORKERFS bindet die Originaldatei direkt ein, statt sie komplett in den WASM-Speicher zu kopieren.
+    await engine.mount('WORKERFS', { files: [selectedVideo] }, '/input');
+    const mountedInputName = `/input/${selectedVideo.name}`;
 
     setProgress(15, 'Audio wird umgewandelt …',
       'Bitte lasse die Seite geöffnet.');
@@ -192,7 +194,7 @@ let coverFileName = null;
 
     const bitrate = `${quality.value}k`;
 
-    const command = ['-i', inputName];
+    const command = ['-i', mountedInputName];
 
 if (selectedCover) {
   const coverExtension = selectedCover.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() || 'jpg';
@@ -270,9 +272,9 @@ const exitCode = await engine.exec(command);
 
     if (ffmpeg?.loaded) {
       try {
-        await ffmpeg.deleteFile(inputName);
+        await ffmpeg.unmount('/input');
       } catch {
-        // Die temporäre Datei wurde möglicherweise bereits entfernt.
+        // Das Dateisystem wurde möglicherweise nicht eingebunden.
       }
 
       try {
