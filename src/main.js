@@ -12,6 +12,7 @@ const convertButton = $('convertButton');
 const buttonText = $('buttonText');
 const quality = $('quality');
 const outputNameInput = $('outputName');
+const artistInput = $('artist');
 const coverInput = $('coverInput');
 const progressSection = $('progressSection');
 const progressLabel = $('progressLabel');
@@ -144,6 +145,7 @@ async function convertVideo() {
   fileInput.disabled = true;
   quality.disabled = true;
   outputNameInput.disabled = true;
+  artistInput.disabled = true;
   coverInput.disabled = true;
 
   hideError();
@@ -168,7 +170,11 @@ async function convertVideo() {
     .slice(0, 100);
 
   const downloadName = `${customName || originalName}.mp3`;
+  const artist = artistInput.value.trim().slice(0, 200);
 let coverFileName = null;
+  let inputMounted = false;
+  let inputDirCreated = false;
+  const inputPath = `/input/${inputName}`;
   try {
     setProgress(2, 'Konverter wird geladen …');
 
@@ -177,7 +183,19 @@ let coverFileName = null;
     setProgress(12, 'Video wird vorbereitet …',
       'Dein Video wird für die Umwandlung eingelesen.');
 
-    await engine.writeFile(inputName, await fetchFile(selectedVideo));
+    // WORKERFS bindet die ausgewählte Datei direkt ein, ohne sie komplett
+    // in den Arbeitsspeicher des Browsers und anschließend in WASM zu kopieren.
+    await engine.createDir('/input');
+    inputDirCreated = true;
+
+    const mounted = await engine.mount('WORKERFS', {
+      blobs: [{ name: inputName, data: selectedVideo }]
+    }, '/input');
+
+    if (!mounted) {
+      throw new Error('Das Video konnte nicht speicherschonend eingebunden werden.');
+    }
+    inputMounted = true;
 
     setProgress(15, 'Audio wird umgewandelt …',
       'Bitte lasse die Seite geöffnet.');
@@ -192,7 +210,7 @@ let coverFileName = null;
 
     const bitrate = `${quality.value}k`;
 
-    const command = ['-i', inputName];
+    const command = ['-i', inputPath];
 
 if (selectedCover) {
   const coverExtension = selectedCover.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() || 'jpg';
@@ -212,6 +230,10 @@ if (selectedCover) {
   );
 } else {
   command.push('-vn');
+}
+
+if (artist) {
+  command.push('-metadata', `artist=${artist}`);
 }
 
 command.push(
@@ -265,14 +287,25 @@ const exitCode = await engine.exec(command);
     fileInput.disabled = false;
     quality.disabled = false;
     outputNameInput.disabled = false;
+    artistInput.disabled = false;
     coverInput.disabled = false;
     buttonText.textContent = 'In MP3 umwandeln';
 
     if (ffmpeg?.loaded) {
-      try {
-        await ffmpeg.deleteFile(inputName);
-      } catch {
-        // Die temporäre Datei wurde möglicherweise bereits entfernt.
+      if (inputMounted) {
+        try {
+          await ffmpeg.unmount('/input');
+        } catch {
+          // Der Eingabeordner wurde möglicherweise bereits ausgehängt.
+        }
+      }
+
+      if (inputDirCreated) {
+        try {
+          await ffmpeg.deleteDir('/input');
+        } catch {
+          // Der Eingabeordner wurde möglicherweise bereits entfernt.
+        }
       }
 
       try {
